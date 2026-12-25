@@ -25,10 +25,13 @@ jobs:
       - id: read
         run: node iex-days.mjs .
         continue-on-error: true # the days that worked are saved, then the run fails below
+      - id: splits
+        run: node splits.mjs .
+        continue-on-error: true # the list of the day before stays
       - run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add .
           git diff --cached --quiet || (git commit -m "Daily candles" && git push)
-      - if: steps.read.outcome == 'failure'
+      - if: steps.read.outcome == 'failure' || steps.splits.outcome == 'failure'
         run: exit 1
