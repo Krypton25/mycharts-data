@@ -1,0 +1,34 @@
+# .github/workflows/daily.yml of the data repository (README.md). Reads the files IEX publishes each night and commits
+# the few hundred kilobytes kept of them. A second start in the day catches a file published late.
+name: Daily candles
+
+on:
+  schedule:
+    - cron: '30 8 * * 2-6'
+    - cron: '30 14 * * 2-6'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: daily
+
+jobs:
+  daily:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - id: read
+        run: node iex-days.mjs .
+        continue-on-error: true # the days that worked are saved, then the run fails below
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .
+          git diff --cached --quiet || (git commit -m "Daily candles" && git push)
+      - if: steps.read.outcome == 'failure'
+        run: exit 1
