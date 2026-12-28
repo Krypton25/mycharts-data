@@ -28,10 +28,16 @@ jobs:
       - id: splits
         run: node splits.mjs .
         continue-on-error: true # the list of the day before stays
+      - id: series
+        run: node series.mjs .
+        continue-on-error: true
+      - id: insiders
+        run: node insiders.mjs .
+        continue-on-error: true
       - run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add .
           git diff --cached --quiet || (git commit -m "Daily candles" && git push)
-      - if: steps.read.outcome == 'failure' || steps.splits.outcome == 'failure'
+      - if: contains(toJSON(steps.*.outcome), 'failure')
         run: exit 1
