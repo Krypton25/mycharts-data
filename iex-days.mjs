@@ -23,6 +23,8 @@ const LIST = 'https://marketdata.iex.io/equities/pcaps/'
 const CITATION =
   'Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms'
 const MIN_SYMBOLS = 3000 // fewer: the file is cut or the market was closed
+const TRIES = 3 // of a day: a download of several gigabytes can be cut
+const PAUSE_MS = 30_000
 
 // Format of the messages: "IEX TOPS specification" 1.6 and "IEX Transport Protocol"
 const PACKET_BLOCK = 6 // pcapng
@@ -148,8 +150,8 @@ async function readDay(source, date) {
   const { sink, bars, minutes, counts } = newDay()
   await pipeline(source, createGunzip({ chunkSize: 1 << 20 }), sink)
   const priced = [...bars].filter(([, b]) => b[0] !== null).sort(([a], [b]) => (a < b ? -1 : 1))
-  if (priced.length < MIN_SYMBOLS) throw new Error(`${date}: only ${priced.length} stocks`)
-  if (counts.missing > 0) throw new Error(`${date}: ${counts.missing} messages missing`)
+  if (priced.length < MIN_SYMBOLS) throw new Error(`only ${priced.length} stocks`)
+  if (counts.missing > 0) throw new Error(`${counts.missing} messages missing`)
   console.log(`${date}: ${priced.length} stocks, ${counts.trades} trades, ${counts.breaks} broken`)
   const head = { v: 1, date, source: CITATION }
   return {
@@ -168,6 +170,23 @@ async function online() {
   return [...new Map([...files].map(([, path, y, m, d]) => [`${y}-${m}-${d}`, LIST + path]))]
     .map(([date, url]) => ({ date, url }))
     .sort((a, b) => (a.date < b.date ? -1 : 1))
+}
+
+// "fetch failed" and "terminated" say why in their cause
+const reason = (e) =>
+  e instanceof Error ? [e.message, e.cause?.message].filter(Boolean).join(': ') : String(e)
+
+async function download({ date, url }, tries = TRIES) {
+  try {
+    const res = await fetch(url)
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    return await readDay(Readable.fromWeb(res.body), date)
+  } catch (e) {
+    if (tries <= 1) throw new Error(`${date}: ${reason(e)}`)
+    console.log(`${date}: ${reason(e)}, tried again`)
+    await new Promise((done) => setTimeout(done, PAUSE_MS))
+    return download({ date, url }, tries - 1)
+  }
 }
 
 // Names of the companies, largest first (SEC, public): [symbol, name, exchange]
@@ -203,17 +222,15 @@ else
   for (const { date, url } of await online()) {
     if (KINDS.every((kind) => existsSync(pathOf(kind, date)))) continue
     try {
-      const res = await fetch(url)
-      if (!res.ok) throw new Error(`${date}: HTTP ${res.status}`)
-      save(await readDay(Readable.fromWeb(res.body), date))
+      save(await download({ date, url }))
     } catch (e) {
-      failed.push(e instanceof Error ? e.message : String(e)) // the other days do not wait for it
+      failed.push(reason(e)) // the other days do not wait for it
     }
   }
 try {
   writeFileSync(join(folder, 'companies.json'), JSON.stringify(await companies()))
 } catch (e) {
-  failed.push(e instanceof Error ? e.message : String(e))
+  failed.push(reason(e))
 }
 const have = (kind) =>
   readdirSync(join(folder, kind)) // [day, size of its file]
@@ -224,6 +241,6 @@ const index = { v: 1, source: CITATION, days: have('days'), minutes: have('minut
 writeFileSync(join(folder, 'index.json'), JSON.stringify(index))
 console.log(`${index.days.length} days, ${index.minutes.length} with 5-minute bars in ${folder}`)
 if (failed.length > 0) {
-  console.error(failed.join('\n'))
+  for (const message of failed) console.log(`::error::${message}`) // shown on the page of the run
   process.exit(1)
 }

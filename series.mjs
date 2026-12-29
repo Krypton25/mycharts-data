@@ -116,6 +116,6 @@ for (const { id, source, read, least } of SERIES) {
   }
 }
 if (failed.length > 0) {
-  console.error(failed.join('\n'))
+  for (const message of failed) console.log(`::error::${message}`) // shown on the page of the run
   process.exit(1)
 }
